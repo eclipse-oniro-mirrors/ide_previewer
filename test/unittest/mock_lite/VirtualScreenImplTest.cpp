@@ -147,12 +147,12 @@ namespace {
         VirtualScreenImpl::GetInstance().SetCompressionHeight(jpgHeight);
 
         CommandParser::GetInstance().screenMode = CommandParser::ScreenMode::STATIC;
-        VirtualScreen::isOutOfSeconds = true;
+        VirtualScreen::isOutOfSeconds.store(true);
         VirtualScreenImpl::GetInstance().SendRegionBuffer();
         EXPECT_TRUE(VirtualScreenImpl::GetInstance().jpgScreenBuffer == nullptr);
         VirtualScreenImpl::GetInstance().FreeJpgMemory();
         CommandParser::GetInstance().screenMode = CommandParser::ScreenMode::DYNAMIC;
-        VirtualScreen::isOutOfSeconds = false;
+        VirtualScreen::isOutOfSeconds.store(false);
         VirtualScreenImpl::GetInstance().SendRegionBuffer();
         EXPECT_TRUE(VirtualScreenImpl::GetInstance().jpgScreenBuffer == nullptr);
     }

@@ -21,7 +21,9 @@
 void ClipboardHelper::SetClipboardData(const std::string& data)
 {
     std::string newData = StringHelper::Utf8ToString(data);
-    OpenClipboard(NULL);
+    if (!OpenClipboard(NULL)) {
+        return;
+    }
     EmptyClipboard();
     HANDLE hHandle = GlobalAlloc(GMEM_FIXED, newData.size() + 1);
     if (hHandle == nullptr) {

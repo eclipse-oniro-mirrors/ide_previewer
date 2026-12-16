@@ -17,9 +17,9 @@
 #include "WebSocketServer.h"
 #include "MockGlobalResult.h"
 
-lws* WebSocketServer::webSocket = nullptr;
+std::atomic<lws*> WebSocketServer::webSocket{nullptr};
 std::atomic<bool> WebSocketServer::interrupted = false;
-WebSocketServer::WebSocketState WebSocketServer::webSocketWritable = WebSocketState::INIT;
+std::atomic<WebSocketServer::WebSocketState> WebSocketServer::webSocketWritable{WebSocketState::INIT};
 uint8_t* WebSocketServer::firstImageBuffer = nullptr;
 uint64_t WebSocketServer::firstImagebufferSize = 0;
 

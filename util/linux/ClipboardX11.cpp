@@ -17,6 +17,7 @@
 #include <iostream>
 #include <cstring>
 #include <X11/Xlib.h>
+#include "PreviewerEngineLog.h"
 
 void ClipboardX11::SetClipboardData(const std::string& str)
 {
@@ -27,6 +28,12 @@ void ClipboardX11::SetClipboardData(const std::string& str)
     int ret = DefaultScreen(display);
     window = XCreateSimpleWindow(display, RootWindow(display, ret), 0, 0, 1, 1, 0,
         BlackPixel(display, ret), WhitePixel(display, ret));
+    if (window == None) {
+        ELOG("ClipboardX11::SetClipboardData create window failed.");
+        XCloseDisplay(display);
+        display = nullptr;
+        return;
+    }
     targets_atom = XInternAtom(display, "TARGETS", 0);
     text_atom = XInternAtom(display, "TEXT", 0);
     UTF8 = XInternAtom(display, "UTF8_STRING", 1);
@@ -35,17 +42,27 @@ void ClipboardX11::SetClipboardData(const std::string& str)
     }
     Atom selection = XInternAtom(display, "CLIPBOARD", 0);
     SetCopyData(selection, str, strlen(str.c_str()));
+    XDestroyWindow(display, window);
+    window = None;
+    XCloseDisplay(display);
+    display = nullptr;
 }
 
 const std::string ClipboardX11::GetClipboardData()
 {
     display = XOpenDisplay(nullptr);
     if (display == nullptr) {
-        return nullptr;
+        return std::string();
     }
     int ret = DefaultScreen(display);
     window = XCreateSimpleWindow(display, RootWindow(display, ret), 0, 0, 1, 1, 0,
                                  BlackPixel(display, ret), WhitePixel(display, ret));
+    if (window == None) {
+        ELOG("ClipboardX11::GetClipboardData create window failed.");
+        XCloseDisplay(display);
+        display = nullptr;
+        return std::string();
+    }
     std::string retStr; // NOLINT
     UTF8 = XInternAtom(display, "UTF8_STRING", True);
     if (UTF8 != None) {
@@ -54,6 +71,10 @@ const std::string ClipboardX11::GetClipboardData()
     if (retStr.empty()) {
         retStr = GetPasteType(XA_STRING);
     }
+    XDestroyWindow(display, window);
+    window = None;
+    XCloseDisplay(display);
+    display = nullptr;
     return retStr;
 }
 
@@ -99,12 +120,14 @@ void ClipboardX11::SetCopyData(const Atom& selection, const std::string& text, c
 std::string ClipboardX11::GetPasteType(const Atom& atom)
 {
     XEvent event;
-    int format;
-    unsigned long num;
-    unsigned long size;
+    int format = 0;
+    unsigned long num = 0;
+    unsigned long size = 0;
     char* data = nullptr;
     std::string retStr;
-    Atom target, CLIPBOARD = XInternAtom(display, "CLIPBOARD", 0), XSEL_DATA = XInternAtom(display, "XSEL_DATA", 0);
+    Atom target = None;
+    Atom CLIPBOARD = XInternAtom(display, "CLIPBOARD", 0);
+    Atom XSEL_DATA = XInternAtom(display, "XSEL_DATA", 0);
     XConvertSelection(display, CLIPBOARD, atom, XSEL_DATA, window, CurrentTime);
     XSync(display, 0);
     XNextEvent(display, &event);
@@ -113,12 +136,11 @@ std::string ClipboardX11::GetPasteType(const Atom& atom)
             return retStr;
         }
         if (event.xselection.property) {
-            XGetWindowProperty(event.xselection.display, event.xselection.requestor, event.xselection.property, 0L,
-                               (~0L), 0, AnyPropertyType, &target, &format, &size, &num, (unsigned char**)&data);
-            if (target == UTF8 || target == XA_STRING) {
-                data ? std::string(data) : std::string();
-                std::string str(data);
-                retStr = str;
+            int result = XGetWindowProperty(event.xselection.display, event.xselection.requestor,
+                event.xselection.property, 0L, (~0L), 0, AnyPropertyType, &target, &format, &size, &num,
+                (unsigned char**)&data);
+            if (result == Success && (target == UTF8 || target == XA_STRING) && data != nullptr) {
+                retStr = std::string(data);
             }
             XFree(data);
             XDeleteProperty(event.xselection.display, event.xselection.requestor, event.xselection.property);

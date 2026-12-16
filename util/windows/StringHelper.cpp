@@ -15,6 +15,7 @@
 
 #include "StringHelper.h"
 #include <windows.h>
+#include <vector>
 #include "securec.h"
 #include "PreviewerEngineLog.h"
 
@@ -26,33 +27,20 @@ std::string StringHelper::StringToUtf8(const std::string& str)
         ELOG("MultiByteToWideChar failed.");
         return str;
     }
-    wchar_t* pwBuf = new(std::nothrow) wchar_t[nwLen + 1];
-    if (!pwBuf) {
-        ELOG("Memory allocation failed : pwBuf.");
+    std::vector<wchar_t> pwBuf(static_cast<size_t>(nwLen) + 1, L'\0');
+    ZeroMemory(pwBuf.data(), (static_cast<size_t>(nwLen) + 1) * doubles);
+    if (::MultiByteToWideChar(CP_ACP, 0, str.c_str(), static_cast<int>(str.length()), pwBuf.data(), nwLen) < 1) {
+        ELOG("MultiByteToWideChar convert failed.");
         return str;
     }
-    ZeroMemory(pwBuf, (nwLen + 1) * doubles);
-    ::MultiByteToWideChar(CP_ACP, 0, str.c_str(), str.length(), pwBuf, nwLen);
-    int nLen = ::WideCharToMultiByte(CP_UTF8, 0, pwBuf, -1, NULL, NULL, NULL, NULL);
+    int nLen = ::WideCharToMultiByte(CP_UTF8, 0, pwBuf.data(), -1, NULL, NULL, NULL, NULL);
     if (nLen < 1) {
-        delete[] pwBuf;
         ELOG("WideCharToMultiByte failed.");
         return str;
     }
-    char* pBuf = new(std::nothrow) char[nLen + 1];
-    if (!pBuf) {
-        ELOG("Memory allocation failed : pBuf.");
-        delete[] pwBuf;
-        return str;
-    }
-    ZeroMemory(pBuf, nLen + 1);
-    ::WideCharToMultiByte(CP_UTF8, 0, pwBuf, nwLen, pBuf, nLen, NULL, NULL);
-    std::string retStr(pBuf);
-    delete[] pwBuf;
-    delete[] pBuf;
-    pwBuf = NULL;
-    pBuf = NULL;
-    return retStr;
+    std::vector<char> pBuf(static_cast<size_t>(nLen) + 1, '\0');
+    ::WideCharToMultiByte(CP_UTF8, 0, pwBuf.data(), nwLen, pBuf.data(), nLen, NULL, NULL);
+    return std::string(pBuf.data());
 }
 
 std::string StringHelper::Utf8ToString(const std::string& str)

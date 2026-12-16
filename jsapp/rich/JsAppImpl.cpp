@@ -254,14 +254,17 @@ void JsAppImpl::RunNormalAbility()
             *buffSize = data->size();
             return true;
         });
-    if (ability != nullptr) {
-        ability.reset();
-    }
-    TraceTool::GetInstance().HandleTrace("Launch Js App");
-    ability = Platform::AceAbility::CreateInstance(aceRunArgs);
-    if (ability == nullptr) {
-        ELOG("JsApp::Run ability create failed.");
-        return;
+    {
+        std::lock_guard<std::mutex> guard(abilityMutex);
+        if (ability != nullptr) {
+            ability.reset();
+        }
+        TraceTool::GetInstance().HandleTrace("Launch Js App");
+        ability = Platform::AceAbility::CreateInstance(aceRunArgs);
+        if (ability == nullptr) {
+            ELOG("JsApp::Run ability create failed.");
+            return;
+        }
     }
     SetMockJsonInfo();
     OHOS::Rosen::WMError errCode;
@@ -785,6 +788,7 @@ void JsAppImpl::SetConfigChanges(const std::string value)
 bool JsAppImpl::MemoryRefresh(const std::string memoryRefreshArgs) const
 {
     ILOG("MemoryRefresh.");
+    std::lock_guard<std::mutex> guard(abilityMutex);
     if (ability != nullptr) {
         return ability->OperateComponent(memoryRefreshArgs);
     } else {
@@ -1087,9 +1091,11 @@ OHOS::Rosen::Window* JsAppImpl::GetWindow() const
 {
     if (isDebug && debugServerPort >= 0) {
         return OHOS::Previewer::PreviewerWindow::GetInstance().GetWindowObject();
-    } else {
-        return ability->GetWindow();
     }
+    if (ability == nullptr) {
+        return nullptr;
+    }
+    return ability->GetWindow();
 }
 
 void JsAppImpl::InitAvoidAreas(OHOS::Rosen::Window* window)
@@ -1165,6 +1171,7 @@ void JsAppImpl::SetComponentTestModeConfig(const std::string value)
 
 void JsAppImpl::StopAbility()
 {
+    std::lock_guard<std::mutex> guard(abilityMutex);
     if (listener) {
         OHOS::Rosen::Window* window = GetWindow();
         if (window) {

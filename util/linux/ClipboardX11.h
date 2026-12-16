@@ -26,8 +26,8 @@ public:
     void SetCopyData(const Atom& selection, const std::string& text, const int size);
     std::string GetPasteType(const Atom& atom);
 private:
-    Display* display;
-    Window window;
+    Display* display = nullptr;
+    Window window = None;
     Atom targets_atom, text_atom, UTF8, XA_ATOM = 4, XA_STRING = 31;
     const int nFormateProp32 = 32;
     const int nFormateProp8 = 8;

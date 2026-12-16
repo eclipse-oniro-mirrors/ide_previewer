@@ -43,6 +43,13 @@ void VirtualScreenImpl::InitAll(std::string pipeName, std::string pipePort)
              orignalResolutionHeight);
         return;
     }
+    if (compressionResolutionWidth < 0 || compressionResolutionHeight < 0 ||
+        compressionResolutionWidth > orignalResolutionWidth ||
+        compressionResolutionHeight > orignalResolutionHeight) {
+        ELOG("VirtualScreen::InitAll invalid compression resolution, width : %d height : %d",
+            compressionResolutionWidth, compressionResolutionHeight);
+        return;
+    }
 
     bufferSize = orignalResolutionWidth * orignalResolutionHeight * pixelSize + headSize;
     wholeBuffer = new(std::nothrow) uint8_t[LWS_PRE + bufferSize];
@@ -258,6 +265,17 @@ void VirtualScreenImpl::Flush(const OHOS::Rect& flushRect)
     if (!staticRet) {
         return;
     }
+    if (screenBuffer == nullptr || osBuffer == nullptr || compressionResolutionWidth <= 0 ||
+        compressionResolutionHeight <= 0) {
+        ELOG("VirtualScreenImpl::Flush buffer or resolution is invalid.");
+        return;
+    }
+    uint64_t requiredSize = static_cast<uint64_t>(compressionResolutionWidth) *
+        static_cast<uint64_t>(compressionResolutionHeight) * static_cast<uint64_t>(jpgPix) + headSize;
+    if (requiredSize > bufferSize) {
+        ELOG("VirtualScreenImpl::Flush compression resolution exceeds buffer size.");
+        return;
+    }
 
     for (int i = 0; i <= compressionResolutionHeight - 1; ++i) {
         for (int j = 0; j <= compressionResolutionWidth - 1; ++j) {
@@ -276,6 +294,11 @@ void VirtualScreenImpl::Flush(const OHOS::Rect& flushRect)
 
 OHOS::BufferInfo* VirtualScreenImpl::GetFBBufferInfo()
 {
+    if (osBuffer == nullptr || orignalResolutionWidth <= 0 || orignalResolutionHeight <= 0 ||
+        compressionResolutionWidth <= 0 || compressionResolutionHeight <= 0) {
+        ELOG("VirtualScreenImpl::GetFBBufferInfo is called before InitAll succeeds.");
+        return nullptr;
+    }
     if (bufferInfo == nullptr) {
         bufferInfo = new(std::nothrow) OHOS::BufferInfo;
         if (!bufferInfo) {

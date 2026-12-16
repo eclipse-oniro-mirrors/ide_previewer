@@ -39,7 +39,7 @@ void VirtualScreenImpl::SendBufferOnTimer()
         PrintLoadDocFinishedLog("onRender timeout,no buffer to send");
         return;
     }
-    VirtualScreen::isStartCount = true;
+    VirtualScreen::isStartCount.store(true);
     {
         std::lock_guard<std::mutex> guard(WebSocketServer::GetInstance().mutex);
         if (GetInstance().loadDocCopyBuffer != nullptr) {
@@ -57,6 +57,12 @@ void VirtualScreenImpl::SendBufferOnTimer()
     }
     VirtualScreenImpl::GetInstance().protocolVersion =
         static_cast<uint16_t>(VirtualScreen::ProtocolVersion::LOADDOCRGBA);
+    std::lock_guard<std::mutex> guard(GetInstance().bufferMutex);
+    if (GetInstance().wholeBuffer != nullptr) {
+        delete [] GetInstance().wholeBuffer;
+        GetInstance().wholeBuffer = nullptr;
+        GetInstance().screenBuffer = nullptr;
+    }
     GetInstance().bufferSize = GetInstance().lengthTemp + GetInstance().headSize;
     GetInstance().wholeBuffer = new(std::nothrow) uint8_t[LWS_PRE + GetInstance().bufferSize];
     if (!GetInstance().wholeBuffer) {
@@ -70,16 +76,31 @@ void VirtualScreenImpl::SendBufferOnTimer()
 
 void VirtualScreenImpl::PrintLoadDocFinishedLog(const std::string& logStr)
 {
+    std::chrono::system_clock::time_point onRenderTimeNew;
+    std::chrono::system_clock::time_point flushEmptyTimeNew;
+    {
+        std::lock_guard<std::mutex> guard(GetInstance().loadDocMutex);
+        onRenderTimeNew = GetInstance().onRenderTime;
+        flushEmptyTimeNew = GetInstance().flushEmptyTime;
+    }
     ILOG("loadDoc: LoadDocFlag2:finished %s, onRenderTime:%" PRIu64 ", flushEmptyTime:%" PRIu64 ", \
         onRenderTimeStamp:%" PRIu64 " flushEmptyTimeStamp:%" PRIu64 "", logStr.c_str(),
-        GetInstance().onRenderTime, GetInstance().flushEmptyTime,
-        GetInstance().timeStampTemp, GetInstance().flushEmptyTimeStamp);
+        static_cast<uint64_t>(onRenderTimeNew.time_since_epoch().count()),
+        static_cast<uint64_t>(flushEmptyTimeNew.time_since_epoch().count()),
+        GetInstance().timeStampTemp.load(), GetInstance().flushEmptyTimeStamp.load());
 }
 
 bool VirtualScreenImpl::FlushEmptyFunc(std::chrono::system_clock::time_point endTime, int64_t timePassed)
 {
-    if (GetInstance().onRenderTime > GetInstance().flushEmptyTime) {
-        if (GetInstance().timeStampTemp < GetInstance().flushEmptyTimeStamp) {
+    std::chrono::system_clock::time_point onRenderTimeNew;
+    std::chrono::system_clock::time_point flushEmptyTimeNew;
+    {
+        std::lock_guard<std::mutex> guard(GetInstance().loadDocMutex);
+        onRenderTimeNew = GetInstance().onRenderTime;
+        flushEmptyTimeNew = GetInstance().flushEmptyTime;
+    }
+    if (onRenderTimeNew > flushEmptyTimeNew) {
+        if (GetInstance().timeStampTemp.load() < GetInstance().flushEmptyTimeStamp.load()) {
             SendBufferOnTimer(); // 有收到结束标记，且flushEmpty后有继续出图
             PrintLoadDocFinishedLog("flushEmpty normal, onRender normal");
             return true;
@@ -87,9 +108,9 @@ bool VirtualScreenImpl::FlushEmptyFunc(std::chrono::system_clock::time_point end
     } else {
         // flushEmpty后没有继续出图，计时100ms，如果仍没有onRender，发送上一次的的onRender buffer
         int64_t timePassed2 = std::chrono::duration_cast<std::chrono::milliseconds>(endTime -
-            GetInstance().flushEmptyTime).count();
+            flushEmptyTimeNew).count();
         if (timePassed2 > TIMEOUT_ONRENDER_DURATION_MS) {
-            if (GetInstance().timeStampTemp < GetInstance().flushEmptyTimeStamp) {
+            if (GetInstance().timeStampTemp.load() < GetInstance().flushEmptyTimeStamp.load()) {
                 SendBufferOnTimer();
                 PrintLoadDocFinishedLog("flushEmpty normal, onRender timeout");
                 return true;
@@ -105,8 +126,13 @@ bool VirtualScreenImpl::FlushEmptyFunc(std::chrono::system_clock::time_point end
 
 bool VirtualScreenImpl::NoFlushEmptyFunc(int64_t timePassed)
 {
+    std::chrono::system_clock::time_point onRenderTimeNew;
+    {
+        std::lock_guard<std::mutex> guard(GetInstance().loadDocMutex);
+        onRenderTimeNew = GetInstance().onRenderTime;
+    }
     if (timePassed >= SEND_IMG_DURATION_MS &&
-        GetInstance().onRenderTime != std::chrono::system_clock::time_point::min()) {
+        onRenderTimeNew != std::chrono::system_clock::time_point::min()) {
         SendBufferOnTimer(); // 没有收到结束标记，300ms内有出图选取最后一张图
         PrintLoadDocFinishedLog("async load, flushEmpty timeout, onRender normal");
         return true;
@@ -124,10 +150,15 @@ void VirtualScreenImpl::StartTimer()
 {
     while (true) {
         auto endTime = std::chrono::system_clock::now();
+        std::chrono::system_clock::time_point startTime;
+        {
+            std::lock_guard<std::mutex> guard(VirtualScreen::timeMutex);
+            startTime = VirtualScreenImpl::GetInstance().startTime;
+        }
         int64_t timePassed = std::chrono::duration_cast<std::chrono::milliseconds>(endTime -
-                                VirtualScreenImpl::GetInstance().startTime).count();
+                                startTime).count();
         bool ret = false;
-        if (GetInstance().isFlushEmpty) {
+        if (GetInstance().isFlushEmpty.load()) {
             ret = FlushEmptyFunc(endTime, timePassed);
         } else {
             ret = NoFlushEmptyFunc(timePassed);
@@ -142,12 +173,20 @@ bool VirtualScreenImpl::LoadDocCallback(const void* data, const size_t length, c
                                         const int32_t height, const uint64_t timeStamp)
 {
     ILOG("LoadDocCallback start.");
-    if (timeStamp < GetInstance().loadDocTimeStamp) {
+    constexpr size_t maxLoadDocLength = 100 * 1024 * 1024; //100MB
+    if (data == nullptr || length == 0 || length > maxLoadDocLength) {
+        ELOG("LoadDocCallback invalid input: data is null or length is 0.");
+        return false;
+    }
+    if (timeStamp < GetInstance().loadDocTimeStamp.load()) {
         return false;
     }
     if (GetInstance().GetLoadDocFlag() == VirtualScreen::LoadDocType::FINISHED) {
         {
             std::lock_guard<std::mutex> guard(WebSocketServer::GetInstance().mutex);
+            if (GetInstance().GetLoadDocFlag() != VirtualScreen::LoadDocType::FINISHED) {
+                return true;
+            }
             if (GetInstance().loadDocTempBuffer != nullptr) {
                 delete [] GetInstance().loadDocTempBuffer;
                 GetInstance().loadDocTempBuffer = nullptr;
@@ -155,22 +194,24 @@ bool VirtualScreenImpl::LoadDocCallback(const void* data, const size_t length, c
             GetInstance().lengthTemp = length;
             GetInstance().widthTemp = width;
             GetInstance().heightTemp = height;
-            GetInstance().timeStampTemp = timeStamp;
-            if (length <= 0) {
-                return false;
-            }
+            GetInstance().timeStampTemp.store(timeStamp);
             GetInstance().loadDocTempBuffer = new(std::nothrow) uint8_t[length];
             if (!GetInstance().loadDocTempBuffer) {
                 ELOG("Memory allocation failed : loadDocTempBuffer.");
                 return false;
             }
-            uint8_t*  dataPtr = reinterpret_cast<uint8_t*>(const_cast<void*>(data));
+            const uint8_t* dataPtr = reinterpret_cast<const uint8_t*>(data);
             std::copy(dataPtr, dataPtr + length, GetInstance().loadDocTempBuffer);
-            GetInstance().onRenderTime = std::chrono::system_clock::now();
+            {
+                std::lock_guard<std::mutex> timeGuard(GetInstance().loadDocMutex);
+                GetInstance().onRenderTime = std::chrono::system_clock::now();
+            }
         }
-        if (VirtualScreen::isStartCount) {
-            VirtualScreen::isStartCount = false;
-            VirtualScreen::startTime = std::chrono::system_clock::now();
+        if (VirtualScreen::isStartCount.exchange(false)) {
+            {
+                std::lock_guard<std::mutex> timeGuard(VirtualScreen::timeMutex);
+                VirtualScreen::startTime = std::chrono::system_clock::now();
+            }
             std::thread timerThread(std::ref(VirtualScreenImpl::StartTimer));
             timerThread.detach();
         }
@@ -199,6 +240,12 @@ bool VirtualScreenImpl::Callback(const void* data, const size_t length,
         return false; // 组件预览
     }
 
+    std::lock_guard<std::mutex> guard(GetInstance().bufferMutex);
+    if (GetInstance().wholeBuffer != nullptr) {
+        delete [] GetInstance().wholeBuffer;
+        GetInstance().wholeBuffer = nullptr;
+        GetInstance().screenBuffer = nullptr;
+    }
     GetInstance().bufferSize = length + GetInstance().headSize;
     GetInstance().wholeBuffer = new(std::nothrow) uint8_t[LWS_PRE + GetInstance().bufferSize];
     if (!GetInstance().wholeBuffer) {
@@ -212,27 +259,33 @@ bool VirtualScreenImpl::Callback(const void* data, const size_t length,
 
 bool VirtualScreenImpl::FlushEmptyCallback(const uint64_t timeStamp)
 {
-    if (timeStamp < GetInstance().loadDocTimeStamp) {
+    if (timeStamp < GetInstance().loadDocTimeStamp.load()) {
         return false;
     }
     ILOG("loadDoc: flushEmptyTimeStamp:%" PRIu64 ", loadDocTimeStamp:%" PRIu64 "",
-        timeStamp, GetInstance().loadDocTimeStamp);
-    GetInstance().isFlushEmpty = true;
-    GetInstance().flushEmptyTime = std::chrono::system_clock::now();
-    GetInstance().flushEmptyTimeStamp = timeStamp;
+        timeStamp, GetInstance().loadDocTimeStamp.load());
+    GetInstance().isFlushEmpty.store(true);
+    {
+        std::lock_guard<std::mutex> guard(GetInstance().loadDocMutex);
+        GetInstance().flushEmptyTime = std::chrono::system_clock::now();
+    }
+    GetInstance().flushEmptyTimeStamp.store(timeStamp);
     return true;
 }
 
 void VirtualScreenImpl::InitFlushEmptyTime()
 {
-    GetInstance().isFlushEmpty = false;
-    GetInstance().flushEmptyTime = std::chrono::system_clock::time_point::min();
-    GetInstance().onRenderTime = std::chrono::system_clock::time_point::min();
-    GetInstance().flushEmptyTimeStamp = 0;
+    GetInstance().isFlushEmpty.store(false);
+    {
+        std::lock_guard<std::mutex> guard(GetInstance().loadDocMutex);
+        GetInstance().flushEmptyTime = std::chrono::system_clock::time_point::min();
+        GetInstance().onRenderTime = std::chrono::system_clock::time_point::min();
+    }
+    GetInstance().flushEmptyTimeStamp.store(0);
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    loadDocTimeStamp = ts.tv_sec * SEC_TO_NANOSEC + ts.tv_nsec;
-    ILOG("loadDoc: loadDocTimeStamp:%" PRIu64 "", loadDocTimeStamp);
+    GetInstance().loadDocTimeStamp.store(ts.tv_sec * secToNanosec + ts.tv_nsec);
+    ILOG("loadDoc: loadDocTimeStamp:%" PRIu64 "", GetInstance().loadDocTimeStamp.load());
 }
 
 bool VirtualScreenImpl::PageCallback(const std::string currentRouterPath)
@@ -279,6 +332,7 @@ VirtualScreenImpl::VirtualScreenImpl()
 
 VirtualScreenImpl::~VirtualScreenImpl()
 {
+    std::lock_guard<std::mutex> guard(bufferMutex);
     FreeJpgMemory();
     if (WebSocketServer::GetInstance().firstImageBuffer) {
         delete [] WebSocketServer::GetInstance().firstImageBuffer;
@@ -302,7 +356,11 @@ void VirtualScreenImpl::Send(const void* data, int32_t retWidth, int32_t retHeig
     }
 
     if (retWidth < 1 || retHeight < 1) {
-        FLOG("VirtualScreenImpl::RgbToJpg the retWidth or height is invalid value");
+        FLOG("VirtualScreenImpl::Send the retWidth or height is invalid value");
+        return;
+    }
+    if (screenBuffer == nullptr || data == nullptr) {
+        ELOG("VirtualScreenImpl::Send buffer is null");
         return;
     }
     unsigned char* dataTemp = new(std::nothrow) unsigned char[retWidth * retHeight * jpgPix];
@@ -333,6 +391,10 @@ void VirtualScreenImpl::Send(const void* data, int32_t retWidth, int32_t retHeig
 
 void VirtualScreenImpl::SendRgba(const void* data, size_t length)
 {
+    if (screenBuffer == nullptr || data == nullptr || headSize + length > bufferSize) {
+        ELOG("VirtualScreenImpl::SendRgba buffer is null or length is invalid.");
+        return;
+    }
     const char* charData = reinterpret_cast<const char*>(data);
     std::copy(charData, charData + length, screenBuffer + headSize);
     writed = WebSocketServer::GetInstance().WriteData(screenBuffer, headSize + length);
@@ -420,7 +482,7 @@ bool VirtualScreenImpl::SendPixmap(const void* data, size_t length, int32_t retW
     }
     validFrameCountPerMinute++;
     sendFrameCountPerMinute++;
-    return writed == length;
+    return writed >= 0 && static_cast<size_t>(writed) == length;
 }
 
 void VirtualScreenImpl::FreeJpgMemory()

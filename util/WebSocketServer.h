@@ -18,6 +18,7 @@
 
 #include <thread>
 #include <csignal>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include "libwebsockets.h"
@@ -34,7 +35,7 @@ public:
     void Run();
     size_t WriteData(unsigned char* data, size_t length);
     enum class WebSocketState { INIT = -1, UNWRITEABLE = 0, WRITEABLE = 1 };
-    static WebSocketState webSocketWritable;
+    static std::atomic<WebSocketState> webSocketWritable;
     static uint8_t* firstImageBuffer;
     static uint64_t firstImagebufferSize;
     std::mutex mutex;
@@ -49,7 +50,7 @@ private:
     int serverPort;
     const char* serverHostname = "127.0.0.1";
     int websocketMaxConn = 1024;
-    static lws* webSocket;
+    static std::atomic<lws*> webSocket;
     static std::atomic<bool> interrupted;
     static const int MAX_PAYLOAD_SIZE = 6400000;
     static const int WEBSOCKET_SERVER_TIMEOUT = 1000;

@@ -20,9 +20,9 @@
 #include "PreviewerEngineLog.h"
 #include "WebSocketServer.h"
 
-lws* WebSocketServer::webSocket = nullptr;
+std::atomic<lws*> WebSocketServer::webSocket{nullptr};
 std::atomic<bool> WebSocketServer::interrupted = false;
-WebSocketServer::WebSocketState WebSocketServer::webSocketWritable = WebSocketState::INIT;
+std::atomic<WebSocketServer::WebSocketState> WebSocketServer::webSocketWritable{WebSocketState::INIT};
 uint8_t* WebSocketServer::firstImageBuffer = nullptr;
 uint64_t WebSocketServer::firstImagebufferSize = 0;
 
@@ -92,27 +92,30 @@ int WebSocketServer::ProtocolCallback(struct lws* wsi, enum lws_callback_reasons
             break;
         case LWS_CALLBACK_ESTABLISHED:
             ILOG("Websocket client connect");
-            webSocket = wsi;
+            webSocket.store(wsi);
             lws_callback_on_writable(wsi);
             break;
         case LWS_CALLBACK_RECEIVE:
             break;
         case LWS_CALLBACK_SERVER_WRITEABLE:
             ILOG("Engine websocket server writeable");
-            if (firstImagebufferSize > 0 && webSocketWritable == WebSocketState::UNWRITEABLE &&
-                firstImageBuffer != nullptr) {
-                ILOG("Send last image after websocket reconnected");
+            {
                 std::lock_guard<std::mutex> guard(WebSocketServer::GetInstance().mutex);
-                lws_write(wsi,
-                          firstImageBuffer + LWS_PRE,
-                          firstImagebufferSize,
-                          LWS_WRITE_BINARY);
+                if (firstImagebufferSize > 0 && webSocketWritable.load() == WebSocketState::UNWRITEABLE &&
+                    firstImageBuffer != nullptr) {
+                    ILOG("Send last image after websocket reconnected");
+                    lws_write(wsi,
+                        firstImageBuffer + LWS_PRE,
+                        firstImagebufferSize,
+                        LWS_WRITE_BINARY);
+                }
             }
-            webSocketWritable = WebSocketState::WRITEABLE;
+            webSocketWritable.store(WebSocketState::WRITEABLE);
             break;
         case LWS_CALLBACK_CLOSED:
             ILOG("Websocket client connection closed");
-            webSocketWritable = WebSocketState::UNWRITEABLE;
+            webSocketWritable.store(WebSocketState::UNWRITEABLE);
+            webSocket.store(nullptr);
             break;
         default:
             break;
@@ -166,7 +169,8 @@ void WebSocketServer::Run()
 
 int WebSocketServer::WriteChunk(unsigned char* data, size_t offset, size_t toWrite, bool isLastFrame)
 {
-    if (webSocket == nullptr) {
+    lws* webSocketHandle = webSocket.load();
+    if (webSocketHandle == nullptr) {
         ELOG("WriteChunk called with null webSocket.");
         return -1;
     }
@@ -194,7 +198,7 @@ int WebSocketServer::WriteChunk(unsigned char* data, size_t offset, size_t toWri
         flags = isLastFrame ? LWS_WRITE_CONTINUATION :
             (enum lws_write_protocol)(LWS_WRITE_CONTINUATION | LWS_WRITE_NO_FIN);
     }
-    int ret = lws_write(webSocket, sendBuf + LWS_PRE, toWrite, flags);
+    int ret = lws_write(webSocketHandle, sendBuf + LWS_PRE, toWrite, flags);
     free(sendBuf);
 
     if (ret < 0) {
@@ -213,10 +217,10 @@ int WebSocketServer::WriteChunk(unsigned char* data, size_t offset, size_t toWri
 
 size_t WebSocketServer::WriteData(unsigned char* data, size_t length)
 {
-    while (webSocketWritable != WebSocketState::WRITEABLE) {
+    while (webSocketWritable.load() != WebSocketState::WRITEABLE) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    if (webSocket == nullptr || webSocketWritable != WebSocketState::WRITEABLE) {
+    if (webSocket.load() == nullptr || webSocketWritable.load() != WebSocketState::WRITEABLE) {
         return 0;
     }
     size_t written = 0;
@@ -231,14 +235,15 @@ size_t WebSocketServer::WriteData(unsigned char* data, size_t length)
             ELOG("WriteChunk fatal error at written = %zu", written);
             break;
         } else if (sendRet == 0) {
-            webSocketWritable = WebSocketState::UNWRITEABLE;
-            if (webSocket != nullptr) {
-                lws_callback_on_writable(webSocket);
+            webSocketWritable.store(WebSocketState::UNWRITEABLE);
+            lws* webSocketHandle = webSocket.load();
+            if (webSocketHandle != nullptr) {
+                lws_callback_on_writable(webSocketHandle);
             }
-            while (webSocket != nullptr && webSocketWritable != WebSocketState::WRITEABLE) {
+            while (webSocket.load() != nullptr && webSocketWritable.load() != WebSocketState::WRITEABLE) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
-            if (webSocket == nullptr) {
+            if (webSocket.load() == nullptr) {
                 ELOG("webSocket disconnected while waiting for writable");
                 break;
             }

@@ -118,6 +118,7 @@ ohos_source_set("util_rich") {
 }
 
 ohos_shared_library("ide_util") {
+  branch_protector_ret = "pac_ret"
   if (is_linux || is_mac || is_mingw) {
     libs = []
     sources = [

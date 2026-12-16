@@ -445,27 +445,27 @@ namespace {
 
     TEST_F(CommandLineTest, DropFrameCommandTest)
     {
-        VirtualScreenImpl::GetInstance().dropFrameFrequency = 0;
+        VirtualScreenImpl::GetInstance().dropFrameFrequency.store(0);
         CommandLine::CommandType type = CommandLine::CommandType::SET;
         std::string msg = R"({"frequency" : 1000})";
         Json2::Value args1 = JsonReader::ParseJsonData2(msg);
         DropFrameCommand command1(type, args1, *socket);
         command1.CheckAndRun();
-        EXPECT_EQ(VirtualScreenImpl::GetInstance().dropFrameFrequency, 1000); // set value is 1000
+        EXPECT_EQ(VirtualScreenImpl::GetInstance().dropFrameFrequency.load(), 1000); // set value is 1000
 
-        VirtualScreenImpl::GetInstance().dropFrameFrequency = 0;
+        VirtualScreenImpl::GetInstance().dropFrameFrequency.store(0);
         std::string msg2 = R"({"frequency" : "aaaa"})";
         Json2::Value args2 = JsonReader::ParseJsonData2(msg2);
         DropFrameCommand command2(type, args2, *socket);
         command2.CheckAndRun();
-        EXPECT_EQ(VirtualScreenImpl::GetInstance().dropFrameFrequency, 0);
+        EXPECT_EQ(VirtualScreenImpl::GetInstance().dropFrameFrequency.load(), 0);
 
-        VirtualScreenImpl::GetInstance().dropFrameFrequency = 0;
+        VirtualScreenImpl::GetInstance().dropFrameFrequency.store(0);
         std::string msg3 = R"({"frequency" : -100})";
         Json2::Value args3 = JsonReader::ParseJsonData2(msg3);
         DropFrameCommand command3(type, args3, *socket);
         command3.CheckAndRun();
-        EXPECT_EQ(VirtualScreenImpl::GetInstance().dropFrameFrequency, 0);
+        EXPECT_EQ(VirtualScreenImpl::GetInstance().dropFrameFrequency.load(), 0);
     }
 
     TEST_F(CommandLineTest, KeyPressCommandImeTest)
