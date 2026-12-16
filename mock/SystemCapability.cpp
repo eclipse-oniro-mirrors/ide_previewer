@@ -54,6 +54,7 @@ void SystemCapability::ReadCapability()
     std::ifstream inFile(filePath);
     if (!inFile.is_open()) {
         ELOG("Open capability file failed.");
+        return;
     }
     std::string jsonStr((std::istreambuf_iterator<char>(inFile)), std::istreambuf_iterator<char>());
     inFile.close();
@@ -62,6 +63,7 @@ void SystemCapability::ReadCapability()
     if (val.IsNull()) {
         std::string message = JsonReader::GetErrorPtr();
         ELOG("Failed to parse the capability, errors: %s", message.c_str());
+        return;
     }
     if (val["systemCapability"].IsNull() || !val["systemCapability"].IsArray()) {
         ELOG("Empty systemCapability json object: %s", val["systemCapability"].ToStyledString().c_str());

@@ -16,6 +16,9 @@
 #ifndef VIRTUALSREENIMPL_H
 #define VIRTUALSREENIMPL_H
 
+#include <atomic>
+#include <mutex>
+
 #include "VirtualScreen.h"
 
 class ScreenInfo {
@@ -72,11 +75,13 @@ private:
 
     bool isFirstSend;
     bool isFirstRender;
-    size_t writed;
+    int64_t writed;
     uint8_t* wholeBuffer;
     uint8_t* screenBuffer;
     uint64_t bufferSize;
     unsigned long long currentPos;
+    std::mutex bufferMutex;
+    std::mutex loadDocMutex;
     static constexpr int SEND_IMG_DURATION_MS = 300;
     static constexpr int STOP_SEND_CARD_DURATION_MS = 10000;
 
@@ -85,14 +90,14 @@ private:
     size_t lengthTemp;
     int32_t widthTemp;
     int32_t heightTemp;
-    uint64_t timeStampTemp;
+    std::atomic<uint64_t> timeStampTemp{0};
 
     static constexpr int TIMEOUT_ONRENDER_DURATION_MS = 100;
     static constexpr int TIMEOUT_NINE_S = 9000;
-    static constexpr int64_t SEC_TO_NANOSEC = 1000000000;
-    bool isFlushEmpty = false;
-    uint64_t loadDocTimeStamp = 0;
-    uint64_t flushEmptyTimeStamp = 0;
+    static constexpr int64_t secToNanosec = 1000000000;
+    std::atomic<bool> isFlushEmpty{false};
+    std::atomic<uint64_t> loadDocTimeStamp{0};
+    std::atomic<uint64_t> flushEmptyTimeStamp{0};
     std::chrono::system_clock::time_point flushEmptyTime = std::chrono::system_clock::time_point::min();
     std::chrono::system_clock::time_point onRenderTime = std::chrono::system_clock::time_point::min();
 };

@@ -60,6 +60,10 @@ CommandLineInterface& CommandLineInterface::GetInstance()
 
 void CommandLineInterface::SendJsonData(const Json2::Value& value)
 {
+    if (GetInstance().socket == nullptr) {
+        ELOG("CommandLineInterface::SendJsonData socket is null");
+        return;
+    }
     *(GetInstance().socket) << value.ToStyledString();
 }
 

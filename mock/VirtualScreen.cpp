@@ -33,8 +33,9 @@ std::string VirtualScreen::webSocketPort = "";
 
 std::chrono::system_clock::time_point VirtualScreen::startTime = std::chrono::system_clock::now();
 std::chrono::system_clock::time_point VirtualScreen::staticCardStartTime = std::chrono::system_clock::now();
-bool VirtualScreen::isStartCount = true;
-bool VirtualScreen::isOutOfSeconds = false;
+std::atomic<bool> VirtualScreen::isStartCount{true};
+std::atomic<bool> VirtualScreen::isOutOfSeconds{false};
+std::mutex VirtualScreen::timeMutex;
 
 VirtualScreen::VirtualScreen()
     : isFrameUpdated(false),
@@ -197,12 +198,12 @@ void VirtualScreen::PrintFrameCount()
 
 void VirtualScreen::SetLoadDocFlag(VirtualScreen::LoadDocType flag)
 {
-    startLoadDoc = flag;
+    startLoadDoc.store(flag);
 }
 
 VirtualScreen::LoadDocType VirtualScreen::GetLoadDocFlag() const
 {
-    return startLoadDoc;
+    return startLoadDoc.load();
 }
 
 int VirtualScreen::GetJpgQualityValue(int32_t width, int32_t height) const
@@ -233,39 +234,47 @@ void VirtualScreen::SetFastPreviewMsg(const std::string msg)
 
 void VirtualScreen::SetDropFrameFrequency(const int32_t& value)
 {
-    dropFrameFrequency = value;
+    std::lock_guard<std::mutex> guard(dropFrameMutex);
+    dropFrameFrequency.store(value);
     startDropFrameTime = std::chrono::system_clock::now();
 }
 
 bool VirtualScreen::JudgeAndDropFrame()
 {
-    if (dropFrameFrequency <= 0) {
+    std::lock_guard<std::mutex> guard(dropFrameMutex);
+    int32_t frequency = dropFrameFrequency.load();
+    if (frequency <= 0) {
         return false;
     }
     auto endTime = std::chrono::system_clock::now();
     int64_t timePassed = std::chrono::duration_cast<std::chrono::milliseconds>(endTime -
                         startDropFrameTime).count();
-    if (timePassed >= dropFrameFrequency) {
+    if (timePassed >= frequency) {
         startDropFrameTime = std::chrono::system_clock::now();
     }
-    return timePassed < dropFrameFrequency;
+    return timePassed < frequency;
 }
 
 bool VirtualScreen::JudgeStaticImage(const int duration)
 {
     if (CommandParser::GetInstance().GetScreenMode() == CommandParser::ScreenMode::STATIC) {
-        if (VirtualScreen::isOutOfSeconds) {
+        if (VirtualScreen::isOutOfSeconds.load()) {
             return false;
         }
-        if (VirtualScreen::isStartCount) {
-            VirtualScreen::isStartCount = false;
+        if (VirtualScreen::isStartCount.exchange(false)) {
+            std::lock_guard<std::mutex> guard(VirtualScreen::timeMutex);
             VirtualScreen::startTime = std::chrono::system_clock::now();
         }
         auto endTime = std::chrono::system_clock::now();
+        std::chrono::system_clock::time_point startTimeSnapshot;
+        {
+            std::lock_guard<std::mutex> guard(VirtualScreen::timeMutex);
+            startTimeSnapshot = VirtualScreen::startTime;
+        }
         int64_t timePassed = std::chrono::duration_cast<std::chrono::milliseconds>(endTime -
-                             VirtualScreen::startTime).count();
+                            startTimeSnapshot).count();
         if (timePassed > duration) {
-            VirtualScreen::isOutOfSeconds = true;
+            VirtualScreen::isOutOfSeconds.store(true);
             return false;
         }
     }
@@ -275,14 +284,19 @@ bool VirtualScreen::JudgeStaticImage(const int duration)
 bool VirtualScreen::StopSendStaticCardImage(const int duration)
 {
     if (CommandParser::GetInstance().IsStaticCard()) {
-        static bool first = true;
-        if (first) {
-            first = false;
+        static std::atomic<bool> first{true};
+        if (first.exchange(false)) {
+            std::lock_guard<std::mutex> guard(VirtualScreen::timeMutex);
             VirtualScreen::staticCardStartTime = std::chrono::system_clock::now();
         }
         auto endTime = std::chrono::system_clock::now();
+        std::chrono::system_clock::time_point staticCardStartTimeSnapshot;
+        {
+            std::lock_guard<std::mutex> guard(VirtualScreen::timeMutex);
+            staticCardStartTimeSnapshot = VirtualScreen::staticCardStartTime;
+        }
         int64_t timePassed = std::chrono::duration_cast<std::chrono::milliseconds>(endTime -
-            VirtualScreen::staticCardStartTime).count();
+            staticCardStartTimeSnapshot).count();
         if (timePassed > duration) {
             return true;
         }

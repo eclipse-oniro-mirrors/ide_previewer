@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 #include "JsApp.h"
@@ -152,6 +153,7 @@ private:
     OHOS::Rosen::FoldStatus ConvertFoldStatus(std::string value) const;
     const double BASE_SCREEN_DENSITY = 160; // Device Baseline Screen Density
     std::unique_ptr<OHOS::Ace::Platform::AceAbility> ability;
+    mutable std::mutex abilityMutex;
     std::atomic<bool> isStop;
     int32_t width = 0;
     int32_t height = 0;

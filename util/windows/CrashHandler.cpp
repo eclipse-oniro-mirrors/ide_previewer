@@ -35,10 +35,11 @@ void GetBacktrace(HANDLE hProcess, STACKFRAME64 &sf, SYMBOL_INFO *symbol)
     // get addr info
     if (SymFromAddr(hProcess, sf.AddrPC.Offset, 0, symbol)) {
         // get module info
-        IMAGEHLP_MODULE64 modInfo;
+        IMAGEHLP_MODULE64 modInfo = {};
         modInfo.SizeOfStruct = sizeof(IMAGEHLP_MODULE64);
         if (!SymGetModuleInfo64(hProcess, sf.AddrPC.Offset, &modInfo)) {
             std::cout << "Unable to retrieve module information." << std::endl;
+            return;
         }
         // print module name，function name and dll path
         std::cout << "0x" << std::setw(MAX_ADDRESS_LENGTH) << std::setfill('0') << std::hex << sf.AddrPC.Offset
@@ -60,11 +61,11 @@ void GetBacktrace(HANDLE hProcess, STACKFRAME64 &sf, SYMBOL_INFO *symbol)
 void CrashHandler::RecordCallStack(const CONTEXT *context)
 {
     HANDLE hProcess = GetCurrentProcess();
-    SymInitialize(hProcess, NULL, TRUE);
     if (context == NULL) {
         ELOG("CrashHandler::RecordCallStack context is null.");
         return;
     }
+    SymInitialize(hProcess, NULL, TRUE);
     CONTEXT crashContext = *context;
     STACKFRAME64 sf = {};
     DWORD imageType = IMAGE_FILE_MACHINE_I386;

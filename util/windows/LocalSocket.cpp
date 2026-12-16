@@ -17,14 +17,21 @@
 
 #include "PreviewerEngineLog.h"
 
-LocalSocket::LocalSocket() : pipeHandle(nullptr) {}
+LocalSocket::LocalSocket() : pipeHandle(INVALID_HANDLE_VALUE) {}
 
-LocalSocket::~LocalSocket() {}
+LocalSocket::~LocalSocket()
+{
+    DisconnectFromServer();
+}
 
 bool LocalSocket::ConnectToServer(std::string name, LocalSocket::OpenMode openMode, TransMode transMode)
 {
     std::wstring tempName = std::wstring(name.begin(), name.end());
 
+    if (pipeHandle != INVALID_HANDLE_VALUE && pipeHandle != nullptr) {
+        CloseHandle(pipeHandle);
+        pipeHandle = INVALID_HANDLE_VALUE;
+    }
     DWORD openModeWin = GetWinOpenMode(openMode);
     pipeHandle = CreateFileW(tempName.c_str(), openModeWin, 0, nullptr, OPEN_EXISTING, 0, NULL);
     if (pipeHandle == INVALID_HANDLE_VALUE) {
@@ -35,6 +42,8 @@ bool LocalSocket::ConnectToServer(std::string name, LocalSocket::OpenMode openMo
     DWORD tranMode = GetWinTransMode(transMode);
     if (!SetNamedPipeHandleState(pipeHandle, &tranMode, nullptr, nullptr)) {
         ELOG("LocalSocket::ConnectToServer SetNamedPipeHandleState failed: %d", GetLastError());
+        CloseHandle(pipeHandle);
+        pipeHandle = INVALID_HANDLE_VALUE;
         return false;
     }
 
@@ -58,7 +67,10 @@ std::string LocalSocket::GetImagePipeName(std::string baseName) const
 
 void LocalSocket::DisconnectFromServer()
 {
-    CloseHandle(pipeHandle);
+    if (pipeHandle != INVALID_HANDLE_VALUE && pipeHandle != nullptr) {
+        CloseHandle(pipeHandle);
+        pipeHandle = INVALID_HANDLE_VALUE;
+    }
 }
 
 int64_t LocalSocket::ReadData(char* data, size_t length) const
@@ -89,20 +101,24 @@ int64_t LocalSocket::ReadData(char* data, size_t length) const
     return readSize;
 }
 
-size_t LocalSocket::WriteData(const void* data, size_t length) const
+int64_t LocalSocket::WriteData(const void* data, size_t length) const
 {
+    if (data == nullptr) {
+        ELOG("LocalSocket::WriteData data is null.");
+        return -1;
+    }
     if (length > UINT32_MAX) {
         ELOG("LocalSocket::WriteData length must < %d", UINT32_MAX);
-        return 0;
+        return -1;
     }
 
     DWORD writeSize = 0;
     if (!WriteFile(pipeHandle, data, static_cast<DWORD>(length), &writeSize, nullptr)) {
         DWORD error = GetLastError();
         ELOG("LocalSocket::WriteData WriteFile failed: %d", error);
-        return 0 - static_cast<size_t>(error);
+        return -1;
     }
-    return writeSize;
+    return static_cast<int64_t>(writeSize);
 }
 
 const LocalSocket& LocalSocket::operator<<(const std::string data) const

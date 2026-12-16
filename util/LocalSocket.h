@@ -41,7 +41,7 @@ public:
     std::string GetTracePipeName(std::string baseName) const;
     void DisconnectFromServer();
     int64_t ReadData(char* data, size_t length) const;
-    size_t WriteData(const void* data, size_t length) const;
+    int64_t WriteData(const void* data, size_t length) const;
 
     template <class T, class = typename std::enable_if<std::is_integral<T>::value>::type>
     const LocalSocket& operator<<(const T data) const

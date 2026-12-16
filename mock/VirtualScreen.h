@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "CppTimer.h"
@@ -78,8 +79,8 @@ public:
     enum class JpgPixCountLevel { LOWCOUNT = 100000, MIDDLECOUNT = 300000, HIGHCOUNT = 500000};
     enum class JpgQualityLevel { HIGHLEVEL = 100, MIDDLELEVEL = 90, LOWLEVEL = 85, DEFAULTLEVEL = 75};
 
-    static bool isOutOfSeconds;
-    static bool isStartCount;
+    static std::atomic<bool> isOutOfSeconds;
+    static std::atomic<bool> isStartCount;
 
     std::string GetFastPreviewMsg() const;
     void SetFastPreviewMsg(const std::string msg);
@@ -144,9 +145,11 @@ protected:
 
     static std::chrono::system_clock::time_point startTime;
     static std::chrono::system_clock::time_point staticCardStartTime;
-    VirtualScreen::LoadDocType startLoadDoc = VirtualScreen::LoadDocType::INIT;
+    static std::mutex timeMutex;
+    std::atomic<VirtualScreen::LoadDocType> startLoadDoc{VirtualScreen::LoadDocType::INIT};
     std::chrono::system_clock::time_point startDropFrameTime;   // record start drop frame time
-    int dropFrameFrequency = 0; // save drop frame frequency
+    std::atomic<int32_t> dropFrameFrequency{0}; // save drop frame frequency
+    std::mutex dropFrameMutex;
 };
 
 #endif // VIRTUALSCREEN_H

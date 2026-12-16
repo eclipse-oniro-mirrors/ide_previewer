@@ -15,6 +15,7 @@
 
 #include "LocalSocket.h"
 
+#include <cerrno>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -84,8 +85,11 @@ int64_t LocalSocket::ReadData(char* data, size_t length) const
         return -1;
     }
 
-    int32_t bytes_read;
-    ioctl(socketHandle, FIONREAD, &bytes_read);
+    int32_t bytes_read = 0;
+    if (ioctl(socketHandle, FIONREAD, &bytes_read) < 0) {
+        ELOG("LocalSocket::ReadData ioctl failed, errno=%d", errno);
+        return -1;
+    }
 
     if (bytes_read <= 0) {
         return 0;
@@ -103,27 +107,27 @@ int64_t LocalSocket::ReadData(char* data, size_t length) const
     return readSize;
 }
 
-size_t LocalSocket::WriteData(const void* data, size_t length) const
+int64_t LocalSocket::WriteData(const void* data, size_t length) const
 {
     if (data == nullptr) {
         ELOG("LocalSocket::WriteData data is null.");
-        return 0;
+        return -1;
     }
     if (length > UINT32_MAX) {
         ELOG("LocalSocket::WriteData length must < %d", UINT32_MAX);
-        return 0;
+        return -1;
     }
-    std::string str((const char*)data);
-    ssize_t writeSize = send(socketHandle, str.c_str(), length, 0);
+    ssize_t writeSize = send(socketHandle, data, length, 0);
     if (writeSize == 0) {
         ELOG("LocalSocket::WriteData Server is shut down");
     }
 
     if (writeSize < 0) {
-        ELOG("LocalSocket::WriteData ReadFile failed");
+        ELOG("LocalSocket::WriteData failed, errno=%d", errno);
+        return -1;
     }
 
-    return writeSize;
+    return static_cast<int64_t>(writeSize);
 }
 
 const LocalSocket& LocalSocket::operator>>(std::string& data) const

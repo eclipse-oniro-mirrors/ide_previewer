@@ -44,7 +44,19 @@ const std::optional<std::vector<uint8_t>> StageContext::ReadFileContents(const s
         return std::nullopt;
     }
     std::streamsize fileSize = file.tellg();
-    file.seekg(0, std::ios::beg);
+    if (fileSize < 0) {
+        ELOG("tellg file %s failed.", filePath.c_str());
+        return std::nullopt;
+    }
+    if (!file.seekg(0, std::ios::beg)) {
+        ELOG("seekg file %s failed.", filePath.c_str());
+        return std::nullopt;
+    }
+    const std::streamsize maxFileSize = 1024LL * 1024LL * 1024LL;
+    if (fileSize > maxFileSize) {
+        ELOG("file %s size %lld exceeds the limit.", filePath.c_str(), static_cast<long long>(fileSize));
+        return std::nullopt;
+    }
     std::vector<uint8_t> data(fileSize);
     if (file.read(reinterpret_cast<char*>(data.data()), fileSize)) {
         return data;
@@ -469,7 +481,7 @@ int StageContext::GetUpwardDirIndex(const std::string& path, const int upwardLev
     std::string::size_type count = 0;
     while (count < upwardLevel) {
         if (pos == std::string::npos) {
-            ELOG("GetUpwardDir:%s failed.");
+            ELOG("GetUpwardDir:%s failed.", path.c_str());
             int errCode = -1;
             return errCode;
         }

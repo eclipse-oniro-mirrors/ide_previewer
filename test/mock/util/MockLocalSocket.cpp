@@ -57,7 +57,7 @@ int64_t LocalSocket::ReadData(char* data, size_t length) const
     return length;
 }
 
-size_t LocalSocket::WriteData(const void* data, size_t length) const
+int64_t LocalSocket::WriteData(const void* data, size_t length) const
 {
-    return length;
+    return static_cast<int64_t>(length);
 }
