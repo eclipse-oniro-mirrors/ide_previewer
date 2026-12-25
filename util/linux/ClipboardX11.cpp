@@ -123,7 +123,7 @@ std::string ClipboardX11::GetPasteType(const Atom& atom)
     int format = 0;
     unsigned long num = 0;
     unsigned long size = 0;
-    char* data = nullptr;
+    unsigned char* data = nullptr;
     std::string retStr;
     Atom target = None;
     Atom CLIPBOARD = XInternAtom(display, "CLIPBOARD", 0);
@@ -137,10 +137,9 @@ std::string ClipboardX11::GetPasteType(const Atom& atom)
         }
         if (event.xselection.property) {
             int result = XGetWindowProperty(event.xselection.display, event.xselection.requestor,
-                event.xselection.property, 0L, (~0L), 0, AnyPropertyType, &target, &format, &size, &num,
-                (unsigned char**)&data);
+                event.xselection.property, 0L, (~0L), 0, AnyPropertyType, &target, &format, &size, &num, &data);
             if (result == Success && (target == UTF8 || target == XA_STRING) && data != nullptr) {
-                retStr = std::string(data);
+                retStr = std::string(reinterpret_cast<const char*>(data));
             }
             XFree(data);
             XDeleteProperty(event.xselection.display, event.xselection.requestor, event.xselection.property);
